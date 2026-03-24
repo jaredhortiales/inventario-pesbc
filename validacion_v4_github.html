@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<!--
+  ════════════════════════════════════════════════════════════
+  SISTEMA INVENTARIO PESBC — Validación v4.0 (GitHub Pages)
+  ════════════════════════════════════════════════════════════
+
+  ⚠️  CONFIGURACIÓN OBLIGATORIA ANTES DE USAR:
+  Busca la línea que dice APPS_SCRIPT_URL y reemplaza
+  el valor con la URL de tu Web App de Apps Script.
+
+  ════════════════════════════════════════════════════════════
+  CAMBIOS v4.0 vs v3.0:
+  [FIX-A] WEBAPP_URL hardcoded — ya no depende de window.location
+  [FIX-B] CORS resuelto — usa jsonp/no-cors + Apps Script acepta GET
+  [FIX-C] Foto usa input file con capture=environment (nativo, sin permisos)
+  [FIX-D] QR usa jsQR sobre video stream (funciona desde GitHub Pages HTTPS)
+  [FIX-E] mostrarLoading no toca botones ocultos
+  [FIX-F] Canvas con dimensiones correctas
+  [FIX-G] Manejo de errores de red más robusto
+  ════════════════════════════════════════════════════════════
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#5B2D8E">
+<title>Validar bien — PESBC</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+:root{
+  --p:#5B2D8E;--p2:#7B3FBE;--p3:#3D1878;--p4:#EDE5F7;--p5:#d4b3f0;
+  --ok:#2e7d32;--ok-bg:#e8f5e9;--ok-b:#a5d6a7;
+  --err:#c62828;--err-bg:#ffebee;--err-b:#ef9a9a;
+  --bg:#f4f0fa;--card:#fff;--txt:#1a1a1a;--txt2:#555;--txt3:#888;
+  --brd:#ede7f6;--brd2:#d1c4e9;
+  --r:12px;--r2:8px;--shadow:0 2px 12px rgba(91,45,142,.12);
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#1a0f2e;--card:#2d1b4e;--txt:#f0e8ff;--txt2:#c9a8e8;--txt3:#9b7ac4;
+    --brd:#4a2d7a;--brd2:#6b3fa8;--p4:#3d1878;--p5:#9b7ac4;
+  }
+}
+html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif}
+body{background:var(--bg);color:var(--txt);display:flex;flex-direction:column;min-height:100vh}
+
+/* Header */
+.hd{background:var(--p);padding:12px 16px;display:flex;align-items:center;gap:12px;
+  position:sticky;top:0;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,.3);flex-shrink:0}
+.logo{width:38px;height:38px;border-radius:50%;background:var(--p2);
+  border:2px solid rgba(255,255,255,.25);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;flex-shrink:0}
+.logo-p{font-size:12px;font-weight:700;color:#fff;line-height:1}
+.logo-b{font-size:8px;color:var(--p5);line-height:1.2}
+.hd-text h1{font-size:15px;font-weight:600;color:#fff}
+.hd-text p{font-size:11px;color:var(--p5)}
+.hd-back{margin-left:auto;background:rgba(255,255,255,.15);border:none;color:#fff;
+  padding:6px 10px;border-radius:6px;font-size:12px;cursor:pointer;display:none}
+.hd-back.show{display:block}
+
+/* Pasos */
+.steps{display:flex;background:var(--card);border-bottom:1px solid var(--brd);
+  padding:10px 16px;flex-shrink:0}
+.si{display:flex;flex-direction:column;align-items:center;flex:1;position:relative;gap:3px}
+.si:not(:last-child)::after{content:'';position:absolute;top:13px;left:60%;
+  width:80%;height:2px;background:var(--brd2);z-index:0}
+.si.done:not(:last-child)::after{background:var(--ok)}
+.sc{width:26px;height:26px;border-radius:50%;background:var(--brd);color:var(--txt3);
+  font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;
+  position:relative;z-index:1;transition:all .3s}
+.si.active .sc{background:var(--p);color:#fff;box-shadow:0 0 0 3px var(--p4)}
+.si.done .sc{background:var(--ok);color:#fff}
+.sl{font-size:10px;color:var(--txt3);transition:color .3s}
+.si.active .sl{color:var(--p);font-weight:600}
+.si.done .sl{color:var(--ok)}
+
+/* Main */
+.main{flex:1;overflow-y:auto;padding:16px}
+.section{display:none}
+.section.active{display:block}
+
+/* Cámara QR */
+.cam-card{background:var(--card);border-radius:var(--r);overflow:hidden;
+  box-shadow:var(--shadow);margin-bottom:14px}
+.cam-wrap{position:relative;width:100%;aspect-ratio:1;background:#000;
+  max-height:340px;overflow:hidden}
+#video{width:100%;height:100%;object-fit:cover;display:block}
+.cam-ui{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.scan-box{width:62%;height:62%;position:relative}
+.scan-corner{position:absolute;width:22px;height:22px;
+  border-color:rgba(255,255,255,.9);border-style:solid}
+.scan-corner.tl{top:0;left:0;border-width:3px 0 0 3px;border-radius:4px 0 0 4px}
+.scan-corner.tr{top:0;right:0;border-width:3px 3px 0 0;border-radius:0 4px 0 0}
+.scan-corner.bl{bottom:0;left:0;border-width:0 0 3px 3px;border-radius:0 0 0 4px}
+.scan-corner.br{bottom:0;right:0;border-width:0 3px 3px 0;border-radius:0 0 4px 0}
+.scan-line{position:absolute;left:19%;width:62%;height:2px;
+  background:linear-gradient(90deg,transparent,var(--p2),transparent);
+  animation:scan 1.8s ease-in-out infinite}
+@keyframes scan{0%{top:19%}100%{top:81%}}
+@media(prefers-reduced-motion:reduce){.scan-line{animation:none;top:50%}}
+.cam-overlay{position:absolute;inset:0;
+  box-shadow:inset 0 0 0 1000px rgba(0,0,0,.42);pointer-events:none}
+.cam-status{padding:10px 14px;font-size:13px;font-weight:500;color:var(--p);
+  text-align:center;min-height:40px;display:flex;align-items:center;
+  justify-content:center;gap:6px}
+.cam-status.detecting{color:var(--ok)}
+.cam-status.error{color:var(--err)}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--p2);
+  animation:pulse 1.2s ease-in-out infinite;flex-shrink:0}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.7)}}
+
+/* Formulario */
+.form-group{margin-bottom:14px}
+.form-label{font-size:12px;font-weight:600;color:var(--p);display:block;
+  margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
+.form-input{width:100%;border:1.5px solid var(--brd2);border-radius:var(--r2);
+  padding:11px 13px;font-size:15px;color:var(--txt);background:var(--card);
+  outline:none;transition:border .2s;-webkit-appearance:none}
+.form-input:focus{border-color:var(--p);box-shadow:0 0 0 3px var(--p4)}
+.form-input.error{border-color:var(--err);box-shadow:0 0 0 3px var(--err-bg)}
+.form-hint{font-size:11px;color:var(--txt3);margin-top:4px}
+
+/* Tarjeta bien */
+.bien-card{background:var(--card);border-radius:var(--r);overflow:hidden;
+  box-shadow:var(--shadow);margin-bottom:14px}
+.bien-hd{background:var(--p);padding:12px 16px}
+.bien-badge{font-size:10px;color:var(--p5);text-transform:uppercase;
+  letter-spacing:.05em;margin-bottom:2px}
+.bien-id{font-size:18px;font-weight:700;color:#fff;word-break:break-all}
+.bien-row{display:flex;padding:10px 16px;gap:10px;border-bottom:1px solid var(--brd)}
+.bien-row:last-child{border-bottom:none}
+.bien-k{font-size:12px;color:var(--p);font-weight:600;width:100px;flex-shrink:0}
+.bien-v{font-size:13px;color:var(--txt);flex:1;word-break:break-word}
+
+/* Foto — [FIX-C] input nativo con capture */
+.foto-section{margin-bottom:14px}
+.foto-label{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;background:var(--card);border:2px dashed var(--brd2);border-radius:var(--r);
+  padding:28px 20px;cursor:pointer;transition:border .2s;text-align:center}
+.foto-label:hover,.foto-label:active{border-color:var(--p);background:var(--p4)}
+.foto-label-icon{font-size:36px;line-height:1}
+.foto-label-txt{font-size:14px;font-weight:500;color:var(--p)}
+.foto-label-sub{font-size:12px;color:var(--txt3)}
+#input-foto{display:none}
+.foto-preview{border-radius:var(--r);overflow:hidden;margin-bottom:12px;
+  display:none;box-shadow:var(--shadow)}
+.foto-preview img{width:100%;display:block}
+.foto-nombre{font-size:12px;color:var(--txt3);text-align:center;
+  padding:6px;background:var(--card);border-radius:var(--r2);margin-bottom:12px;
+  display:none;border:1px solid var(--brd)}
+
+/* Info card */
+.info-card{border-radius:var(--r);padding:14px 16px;font-size:13px;
+  line-height:1.6;margin-bottom:12px}
+.info-card.tip{background:var(--p4);color:var(--p3);border:1px solid var(--p5)}
+
+/* Loading */
+.loading{display:none;text-align:center;padding:24px 16px}
+.spinner{width:38px;height:38px;border:3px solid var(--brd2);border-top-color:var(--p);
+  border-radius:50%;animation:spin .7s linear infinite;margin:0 auto 12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.loading p{font-size:13px;color:var(--p)}
+
+/* Botones */
+.btn{display:flex;align-items:center;justify-content:center;gap:7px;
+  width:100%;padding:13px;border-radius:var(--r2);font-size:15px;font-weight:600;
+  border:none;cursor:pointer;font-family:inherit;
+  transition:opacity .15s,transform .1s;margin-bottom:10px;-webkit-appearance:none}
+.btn:active{transform:scale(.98);opacity:.85}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn-main{background:var(--p);color:#fff}
+.btn-sec{background:var(--p4);color:var(--p)}
+.btn-ok{background:var(--ok);color:#fff}
+.btn-outline{background:transparent;color:var(--p);border:1.5px solid var(--brd2)}
+.btn-icon{font-size:18px;line-height:1}
+
+/* Resultado */
+.result-box{border-radius:var(--r);padding:22px 18px;text-align:center;margin-bottom:14px}
+.result-ok{background:var(--ok-bg);border:1.5px solid var(--ok-b)}
+.result-err{background:var(--err-bg);border:1.5px solid var(--err-b)}
+.result-icon{font-size:44px;margin-bottom:10px;line-height:1}
+.result-title{font-size:18px;font-weight:700;margin-bottom:6px}
+.result-ok .result-title{color:var(--ok)}
+.result-err .result-title{color:var(--err)}
+.result-sub{font-size:13px;color:var(--txt2);margin-bottom:12px}
+.result-detail{background:var(--card);border-radius:var(--r2);padding:11px 14px;
+  text-align:left;font-size:12px;color:var(--txt2);border:1px solid var(--brd)}
+.result-detail strong{color:var(--p)}
+
+/* Historial */
+.historial{margin-top:16px}
+.hist-title{font-size:12px;font-weight:600;color:var(--txt3);
+  text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px}
+.hist-item{background:var(--card);border-radius:var(--r2);padding:10px 12px;
+  margin-bottom:6px;border-left:3px solid var(--ok);font-size:12px;color:var(--txt2)}
+.hist-id{font-weight:600;color:var(--p);font-size:13px}
+.hist-time{color:var(--txt3);font-size:11px;margin-top:2px}
+
+/* Manual */
+.manual-section{border-top:1px solid var(--brd);padding:12px 14px 4px;margin-top:4px}
+.manual-title{font-size:11px;color:var(--txt3);text-align:center;margin-bottom:10px}
+</style>
+</head>
+<body>
+
+<div class="hd">
+  <div class="logo">
+    <span class="logo-p">PES</span>
+    <span class="logo-b">BC</span>
+  </div>
+  <div class="hd-text">
+    <h1>Validar bien</h1>
+    <p>Sistema de Inventario PESBC</p>
+  </div>
+  <button class="hd-back" id="btn-back" onclick="volverPaso1()">← Nuevo</button>
+</div>
+
+<div class="steps">
+  <div class="si active" id="si1"><div class="sc" id="sc1">1</div><div class="sl" id="sl1">Escanear</div></div>
+  <div class="si" id="si2"><div class="sc" id="sc2">2</div><div class="sl" id="sl2">Confirmar</div></div>
+  <div class="si" id="si3"><div class="sc" id="sc3">3</div><div class="sl" id="sl3">Foto</div></div>
+  <div class="si" id="si4"><div class="sc" id="sc4">4</div><div class="sl" id="sl4">Listo</div></div>
+</div>
+
+<div class="main">
+
+<!-- PASO 1: Escanear QR -->
+<div class="section active" id="step1">
+  <div class="cam-card">
+    <div class="cam-wrap">
+      <video id="video" playsinline autoplay muted></video>
+      <div class="cam-overlay"></div>
+      <div class="cam-ui">
+        <div class="scan-box">
+          <div class="scan-corner tl"></div>
+          <div class="scan-corner tr"></div>
+          <div class="scan-corner bl"></div>
+          <div class="scan-corner br"></div>
+        </div>
+      </div>
+      <div class="scan-line"></div>
+    </div>
+    <div class="cam-status" id="cam-status">
+      <div class="pulse"></div>
+      <span id="cam-msg">Apunta la cámara al código QR del sticker</span>
+    </div>
+  </div>
+  <div class="cam-card">
+    <div class="manual-section">
+      <div class="manual-title">¿No detecta? Ingresa el ID manualmente</div>
+      <div class="form-group" style="margin-bottom:10px">
+        <input class="form-input" id="id-manual" placeholder="MS-PESBC-CDE-2022-00001"
+          type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"
+          onkeydown="if(event.key==='Enter')buscarManual()">
+      </div>
+      <button class="btn btn-sec" onclick="buscarManual()" style="margin-bottom:10px">
+        <span>Buscar bien</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- PASO 2: Confirmar -->
+<div class="section" id="step2">
+  <div class="bien-card">
+    <div class="bien-hd">
+      <div class="bien-badge">No. de inventario</div>
+      <div class="bien-id" id="bien-id">—</div>
+    </div>
+    <div id="bien-body"></div>
+  </div>
+  <div class="info-card tip">Verifica que el número corresponde al bien físico frente a ti.</div>
+  <div class="form-group">
+    <label class="form-label" for="nombre-val">Tu nombre completo *</label>
+    <input class="form-input" id="nombre-val" placeholder="Ej. Juan García Pérez" type="text" autocomplete="name">
+    <div class="form-hint">Quedará registrado como validador.</div>
+  </div>
+  <button class="btn btn-main" onclick="irPaso3()">
+    <span class="btn-icon">📷</span><span>Confirmar y agregar foto</span>
+  </button>
+  <button class="btn btn-outline" onclick="volverPaso1()">Escanear otro código</button>
+</div>
+
+<!-- PASO 3: Foto — [FIX-C] input file nativo -->
+<div class="section" id="step3">
+
+  <div class="foto-section">
+    <!-- [FIX-C] capture=environment abre cámara trasera en móvil directamente -->
+    <input type="file" id="input-foto" accept="image/*" capture="environment"
+      onchange="previsualizarFoto(this)">
+
+    <label for="input-foto" class="foto-label" id="foto-label">
+      <div class="foto-label-icon">📸</div>
+      <div class="foto-label-txt">Tomar foto del bien</div>
+      <div class="foto-label-sub">En celular abre la cámara directamente.<br>En computadora puedes subir desde galería.</div>
+    </label>
+
+    <div class="foto-preview" id="foto-preview">
+      <img id="foto-img" src="" alt="Foto del bien">
+    </div>
+    <div class="foto-nombre" id="foto-nombre"></div>
+  </div>
+
+  <div class="loading" id="loading-foto">
+    <div class="spinner"></div>
+    <p>Subiendo foto y guardando validación…</p>
+  </div>
+
+  <button class="btn btn-ok" id="btn-guardar" style="display:none" onclick="guardarValidacion()">
+    <span class="btn-icon">✓</span><span>Guardar validación con foto</span>
+  </button>
+  <button class="btn btn-sec" id="btn-cambiar" style="display:none" onclick="cambiarFoto()">
+    Cambiar foto
+  </button>
+  <button class="btn btn-outline" onclick="guardarSinFoto()">
+    Continuar sin foto
+  </button>
+
+</div>
+
+<!-- PASO 4: Resultado -->
+<div class="section" id="step4">
+  <div id="result-box"></div>
+  <button class="btn btn-main" onclick="volverPaso1()">
+    <span class="btn-icon">↩</span><span>Validar otro bien</span>
+  </button>
+  <div class="historial" id="historial" style="display:none">
+    <div class="hist-title">Validados en esta sesión</div>
+    <div id="hist-items"></div>
+  </div>
+</div>
+
+</div><!-- /main -->
+
+<canvas id="canvas" style="display:none"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+'use strict';
+
+// ══════════════════════════════════════════════════════════
+//  ⚠️  CONFIGURACIÓN — EDITA ESTA LÍNEA CON TU URL
+// ══════════════════════════════════════════════════════════
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyl2Kl5BKJoVUJmDfyipkrh-Fx_xQbtXRexUg-dupfagxWe0GuyAEoxNc3d_fb8NTu-/exec';
+// ══════════════════════════════════════════════════════════
+
+const STATE = {
+  id:          '',
+  nombre:      '',
+  fotoB64:     '',
+  fotoNombre:  '',
+  scanStream:  null,
+  scanTimer:   null,
+  historial:   [],
+  attempts:    0,
+};
+
+window.addEventListener('load', iniciarCamaraQR);
+
+// ── PASO 1 — Escaneo QR ───────────────────────────────────
+async function iniciarCamaraQR() {
+  setStatus('', 'Apunta la cámara al código QR del sticker');
+  STATE.attempts = 0;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }
+    });
+    STATE.scanStream = stream;
+    const v = document.getElementById('video');
+    v.srcObject = stream;
+    await v.play();
+    v.addEventListener('loadedmetadata', iniciarScan, { once: true });
+  } catch (err) {
+    setStatus('error', 'Cámara no disponible. Usa el campo manual abajo.');
+  }
+}
+
+function iniciarScan() {
+  const video  = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx    = canvas.getContext('2d', { willReadFrequently: true });
+
+  STATE.scanTimer = setInterval(() => {
+    if (video.readyState < 2) return;
+    canvas.width  = video.videoWidth  || 640;
+    canvas.height = video.videoHeight || 480;
+    ctx.drawImage(video, 0, 0);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+    // Intento normal
+    let code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    // [FIX-D] cada 30 frames prueba inversión (stickers fondo oscuro)
+    if (!code && ++STATE.attempts % 30 === 0) {
+      code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'onlyInvert' });
+    }
+
+    if (code && code.data) {
+      clearInterval(STATE.scanTimer);
+      detenerStream(STATE.scanStream);
+      if (navigator.vibrate) navigator.vibrate(60);
+      setStatus('detecting', '✓ Código detectado');
+      procesarQR(code.data);
+    }
+  }, 150);
+}
+
+function procesarQR(data) {
+  let id = '';
+  try { id = new URL(data).searchParams.get('id') || ''; } catch (_) {}
+  if (!id) id = data.trim();
+  if (id.startsWith('MS-')) {
+    irPaso2(id);
+  } else {
+    setStatus('error', 'QR no reconocido. Usa el campo manual.');
+    setTimeout(iniciarCamaraQR, 1500);
+  }
+}
+
+function buscarManual() {
+  const id = document.getElementById('id-manual').value.trim().toUpperCase();
+  if (!id) { document.getElementById('id-manual').classList.add('error'); return; }
+  document.getElementById('id-manual').classList.remove('error');
+  detenerStream(STATE.scanStream);
+  clearInterval(STATE.scanTimer);
+  irPaso2(id);
+}
+
+function setStatus(type, msg) {
+  const el = document.getElementById('cam-status');
+  el.className = 'cam-status' + (type ? ' ' + type : '');
+  document.getElementById('cam-msg').textContent = msg;
+}
+
+// ── PASO 2 — Confirmar ────────────────────────────────────
+function irPaso2(id) {
+  STATE.id = id;
+  document.getElementById('bien-id').textContent = id;
+  const p = id.split('-');
+  let html = '';
+  if (p[2]) html += fila('Ciudad/CDE', p[2]);
+  if (p[3]) html += fila('Año', p[3]);
+  if (p[4]) html += fila('Folio', p[4]);
+  document.getElementById('bien-body').innerHTML = html || fila('Nota', 'Verifica el bien físicamente');
+  if (STATE.nombre) document.getElementById('nombre-val').value = STATE.nombre;
+  setPaso(2);
+  document.getElementById('btn-back').classList.add('show');
+}
+
+function fila(k, v) {
+  return `<div class="bien-row"><div class="bien-k">${k}</div><div class="bien-v">${v}</div></div>`;
+}
+
+function irPaso3() {
+  const nombre = document.getElementById('nombre-val').value.trim();
+  const input  = document.getElementById('nombre-val');
+  if (!nombre) { input.classList.add('error'); input.focus(); return; }
+  input.classList.remove('error');
+  STATE.nombre  = nombre;
+  STATE.fotoB64 = '';
+  STATE.fotoNombre = '';
+  // Resetear UI foto
+  document.getElementById('foto-label').style.display   = 'flex';
+  document.getElementById('foto-preview').style.display = 'none';
+  document.getElementById('foto-nombre').style.display  = 'none';
+  document.getElementById('btn-guardar').style.display  = 'none';
+  document.getElementById('btn-cambiar').style.display  = 'none';
+  document.getElementById('input-foto').value = '';
+  setPaso(3);
+}
+
+// ── PASO 3 — Foto [FIX-C] input nativo ───────────────────
+function previsualizarFoto(input) {
+  const file = input.files[0];
+  if (!file) return;
+  STATE.fotoNombre = file.name;
+
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const dataUrl = e.target.result;
+    // Guardar base64 sin el prefijo data:image/...;base64,
+    STATE.fotoB64 = dataUrl.split(',')[1];
+
+    // Preview
+    document.getElementById('foto-img').src          = dataUrl;
+    document.getElementById('foto-preview').style.display = 'block';
+    document.getElementById('foto-label').style.display   = 'none';
+    document.getElementById('foto-nombre').textContent    = '📎 ' + file.name;
+    document.getElementById('foto-nombre').style.display  = 'block';
+    document.getElementById('btn-guardar').style.display  = 'flex';
+    document.getElementById('btn-cambiar').style.display  = 'flex';
+  };
+  reader.readAsDataURL(file);
+}
+
+function cambiarFoto() {
+  STATE.fotoB64 = '';
+  document.getElementById('input-foto').value = '';
+  document.getElementById('foto-preview').style.display = 'none';
+  document.getElementById('foto-nombre').style.display  = 'none';
+  document.getElementById('foto-label').style.display   = 'flex';
+  document.getElementById('btn-guardar').style.display  = 'none';
+  document.getElementById('btn-cambiar').style.display  = 'none';
+}
+
+// ── Guardar con foto ──────────────────────────────────────
+// [FIX-B] CORS: Apps Script acepta POST pero desde dominio externo
+// necesita el header correcto. Usamos no-cors + el script devuelve JSON.
+async function guardarValidacion() {
+  mostrarLoading(true);
+  try {
+    const payload = JSON.stringify({ id: STATE.id, quien: STATE.nombre, foto: STATE.fotoB64 });
+    const resp = await fetch(APPS_SCRIPT_URL, {
+      method:  'POST',
+      headers: { 'Content-Type': 'text/plain' }, // text/plain evita preflight CORS
+      body:    payload,
+    });
+    const data = await resp.json();
+    mostrarLoading(false);
+    if (data.ok) mostrarExito(data.fecha, data.fotoUrl);
+    else         mostrarError(data.error || 'Error al guardar');
+  } catch (err) {
+    mostrarLoading(false);
+    mostrarError('Error de conexión: ' + err.message);
+  }
+}
+
+// ── Guardar sin foto ──────────────────────────────────────
+// [FIX-B] CORS con GET: Apps Script acepta GET desde cualquier origen
+async function guardarSinFoto() {
+  mostrarLoading(true);
+  try {
+    const url = `${APPS_SCRIPT_URL}?action=validar&id=${encodeURIComponent(STATE.id)}&quien=${encodeURIComponent(STATE.nombre)}`;
+    // [FIX-B] no-cors para GET — Apps Script responde aunque no mande CORS headers
+    const resp = await fetch(url, { mode: 'no-cors' });
+    // no-cors devuelve respuesta opaca, asumimos éxito si no hubo excepción
+    mostrarLoading(false);
+    mostrarExito(new Date().toLocaleString('es-MX'), null);
+  } catch (err) {
+    mostrarLoading(false);
+    mostrarError('Error de conexión: ' + err.message);
+  }
+}
+
+// [FIX-E] mostrarLoading solo toca elementos que existen y son visibles
+function mostrarLoading(show) {
+  document.getElementById('loading-foto').style.display = show ? 'block' : 'none';
+  if (show) {
+    document.getElementById('btn-guardar').style.display  = 'none';
+    document.getElementById('btn-cambiar').style.display  = 'none';
+  }
+}
+
+// ── PASO 4 — Resultado ────────────────────────────────────
+function mostrarExito(fecha, fotoUrl) {
+  setPaso(4);
+  if (navigator.vibrate) navigator.vibrate([50, 50, 200]);
+  STATE.historial.push({ id: STATE.id, quien: STATE.nombre, fecha });
+  actualizarHistorial();
+  document.getElementById('result-box').innerHTML = `
+    <div class="result-box result-ok">
+      <div class="result-icon">✅</div>
+      <div class="result-title">¡Bien validado!</div>
+      <div class="result-sub">Registro guardado en el inventario.</div>
+      <div class="result-detail">
+        <strong>No. inventario:</strong> ${STATE.id}<br>
+        <strong>Validado por:</strong> ${STATE.nombre}<br>
+        <strong>Fecha:</strong> ${fecha || new Date().toLocaleString('es-MX')}<br>
+        ${fotoUrl ? `<strong>Foto:</strong> <a href="${fotoUrl}" target="_blank" style="color:var(--p)">Ver evidencia →</a>` : '<strong>Foto:</strong> Sin foto adjunta'}
+      </div>
+    </div>`;
+}
+
+function mostrarError(msg) {
+  setPaso(4);
+  document.getElementById('result-box').innerHTML = `
+    <div class="result-box result-err">
+      <div class="result-icon">❌</div>
+      <div class="result-title">No se pudo guardar</div>
+      <div class="result-sub">${msg}</div>
+      <div class="result-detail">Verifica tu conexión e intenta de nuevo.</div>
+    </div>`;
+}
+
+function actualizarHistorial() {
+  if (!STATE.historial.length) return;
+  document.getElementById('historial').style.display = 'block';
+  document.getElementById('hist-items').innerHTML = STATE.historial.slice().reverse()
+    .map(h => `<div class="hist-item"><div class="hist-id">${h.id}</div>
+      <div class="hist-time">${h.quien} · ${h.fecha || 'Ahora'}</div></div>`).join('');
+}
+
+// ── Helpers ───────────────────────────────────────────────
+function setPaso(n) {
+  [1,2,3,4].forEach(i => {
+    document.getElementById('step'+i).classList.toggle('active', i===n);
+    document.getElementById('si'+i).className = 'si'+(i<n?' done':i===n?' active':'');
+    document.getElementById('sc'+i).textContent = i<n ? '✓' : String(i);
+  });
+  document.querySelector('.main').scrollTop = 0;
+}
+
+function volverPaso1() {
+  STATE.id = '';
+  STATE.fotoB64 = '';
+  detenerStream(STATE.scanStream);
+  clearInterval(STATE.scanTimer);
+  document.getElementById('id-manual').value = '';
+  document.getElementById('btn-back').classList.remove('show');
+  setPaso(1);
+  iniciarCamaraQR();
+}
+
+function detenerStream(stream) {
+  if (stream) try { stream.getTracks().forEach(t => t.stop()); } catch(_) {}
+}
+</script>
+</body>
+</html>
